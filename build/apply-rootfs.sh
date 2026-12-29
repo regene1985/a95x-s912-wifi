@@ -23,6 +23,7 @@ put() { # put <src> <dst-in-rootfs> <mode>
 
 rm -f "$REPORT"
 rep "A95X S912 / QCA9377 OpenWrt 构建报告  $(date -u '+%F %T UTC')"
+rep "版本: opt2-consolidated（稳定性 + 首帧速度 合并版）"
 rep "SDIO 目标频率: ${SDIO_MHZ} MHz"
 rep "-----------------------------------------------"
 
@@ -96,9 +97,18 @@ log "安装 a95xwifi 管理脚本与服务"
 put "$P/a95xwifi" /usr/sbin/a95xwifi 755
 put "$P/a95xwifi.init" /etc/init.d/a95xwifi 755
 put "$P/90-a95xwifi" /etc/uci-defaults/90-a95xwifi 755
+
+# 关键：不链接到 /etc/rc.d —— 开机绝不自动跑「自愈 reload」，
+# 历史上的周期性掉线就是它造成的。需要时手工 /etc/init.d/a95xwifi start。
 mkdir -p "$ROOT/etc/rc.d"
-ln -sf ../init.d/a95xwifi "$ROOT/etc/rc.d/S99a95xwifi"
-ln -sf ../init.d/a95xwifi "$ROOT/etc/rc.d/K10a95xwifi"
+rm -f "$ROOT/etc/rc.d/S99a95xwifi" "$ROOT/etc/rc.d/K10a95xwifi" 2>/dev/null || true
+
+# 首启写入的出厂参数（比面板更早、更可靠，不会被子系统覆盖）
+put "$P/91-a95x-ap" /etc/uci-defaults/91-a95x-ap 755
+put "$P/92-a95x-net" /etc/uci-defaults/92-a95x-net 755
+rep "出厂   AP 参数（2.4G/ch6/HT20/18dBm + 防掉线全套）由 91-a95x-ap 首启写入"
+rep "出厂   lan 静态 / DNS 固定上游 / IPv6 通告关闭 / flow offload 由 92-a95x-net 首启写入"
+rep "看护   a95xwifi 未设为开机自启（仅手动执行，避免定时 wifi reload）"
 
 # ---------- 5. LuCI 面板 ----------
 log "安装 LuCI 面板「板载 Wi-Fi」"
@@ -132,6 +142,6 @@ if [ -d "$ROOT/tmp" ]; then
 	rm -rf "$ROOT"/tmp/luci-modulecache 2>/dev/null || true
 fi
 rep "-----------------------------------------------"
-rep "完成。开机后：状态 → 板载 Wi-Fi"
+rep "完成。开机即出 AP：A95X-WiFi / a95x12345（可在 LuCI 无线页改）"
 log "完成，报告写入 /root/a95x-opt2-build-report.txt"
 cat "$REPORT"

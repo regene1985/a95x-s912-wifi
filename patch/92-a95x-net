@@ -1,0 +1,43 @@
+#!/bin/sh
+# A95X S912 / QCA9377 —— 首次开机写入网络与 DNS 策略
+# 解决的问题：App 打开转圈很久、进入后播放正常（DNS 解析慢 / 无上游的 IPv6 通告）
+
+# ---- lan 固定静态，避免被上游 DHCP 改走导致 DNS 失效、网桥抖动 ----
+uci set network.lan.proto='static'
+uci set network.lan.ipaddr='192.168.1.1'
+uci set network.lan.netmask='255.255.255.0'
+uci -q delete network.lan.gateway
+uci -q delete network.lan.dns
+uci set network.lan.delegate='0'
+uci set network.lan.broadcast='192.168.1.255'
+uci commit network
+
+# ---- dnsmasq：不用 resolv.conf.auto，固定快上游 + 加大缓存 ----
+uci -q delete dhcp.@dnsmasq[0].server
+uci set dhcp.@dnsmasq[0].noresolv='1'
+uci add_list dhcp.@dnsmasq[0].server='223.5.5.5'
+uci add_list dhcp.@dnsmasq[0].server='119.29.29.29'
+uci set dhcp.@dnsmasq[0].cachesize='4000'
+uci set dhcp.@dnsmasq[0].min_cache_ttl='120'
+uci set dhcp.@dnsmasq[0].dnsforwardmax='1000'
+uci set dhcp.@dnsmasq[0].domainneeded='1'
+uci set dhcp.@dnsmasq[0].boguspriv='1'
+
+# ---- 关掉没有 IPv6 上游的通告（否则安卓会优先用不可达的 v6 DNS）----
+uci set dhcp.lan.dhcpv6='disabled'
+uci set dhcp.lan.ra='disabled'
+uci set dhcp.lan.ndp='disabled'
+uci set dhcp.lan.ra_slaac='0'
+uci set dhcp.lan.ra_default='0'
+uci -q delete dhcp.odhcpd || true
+uci set dhcp.odhcpd='odhcpd'
+uci set dhcp.odhcpd.mode='disabled'
+uci commit dhcp
+
+# ---- 软件流量卸载：软 NAT 不开卸载，突发流量容易卡首帧 ----
+uci set firewall.@defaults[0].flow_offloading='1'
+uci set firewall.@defaults[0].flow_offloading_hw='0'
+uci commit firewall
+
+echo "[a95x-net] lan=静态 192.168.1.1，DNS=223.5.5.5/119.29.29.29，IPv6 通告关闭，flow offload 开"
+exit 0
