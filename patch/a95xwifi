@@ -1,0 +1,168 @@
+#!/bin/sh
+# /usr/sbin/a95xwifi —— A95X(S912, Fn-Link 8223A-SR / QCA9377 SDIO) 板载 Wi-Fi 管理与防掉线脚本
+# 子命令: status | apply | revert | restart | watchdog | log
+# 依赖: iw, hostapd-utils(可选), uci
+
+LOG=/tmp/a95xwifi.log
+MARK=/etc/.a95xwifi-optimized
+SDIO_ID="0271:0701"
+
+say() { echo "[$(date '+%F %T')] $*" >>"$LOG"; }
+out() { echo "$*"; }
+
+radio_name() { uci -q get wireless.@wifi-device[0] 2>/dev/null; }
+iface_name() { uci -q get wireless.@wifi-iface[0] 2>/dev/null; }
+detect_phy() {
+	iw dev 2>/dev/null | awk '/^phy#[0-9]+/{p=substr($1,4)} /Interface/{print p; exit}'
+}
+
+do_status() {
+	out "== 板载 SDIO 无线 =="
+	if [ -d /sys/bus/sdio/devices ]; then
+		found=""
+		for d in /sys/bus/sdio/devices/*; do
+			[ -e "$d" ] || continue
+			id="$(sed -n 's/^0x//;s/0x0*//' "$d/vendor" 2>/dev/null)/$(sed -n 's/^0x//;s/0x0*//' "$d/device" 2>/dev/null)"
+			out "  $d -> vendor/device $(cat "$d/vendor" 2>/dev/null)/$(cat "$d/device" 2>/dev/null)  driver=$(basename "$(readlink "$d/driver" 2>/dev/null)" 2>/dev/null)"
+			found=1
+		done
+		[ -n "$found" ] || out "  (无 SDIO 设备，检查设备树 / 供电 / 复位脚)"
+	else
+		out "  (系统无 sdio 总线)"
+	fi
+
+	out ""
+	out "== 驱动与固件 =="
+	out "  ath10k_sdio: $([ -d /sys/module/ath10k_sdio ] && echo 已加载 || echo 未加载)"
+	for f in /lib/firmware/ath10k/QCA9377/hw1.0/firmware-5.bin /lib/firmware/ath10k/QCA9377/hw1.0/board-2.bin; do
+		out "  $(basename "$f"): $([ -s "$f" ] && echo "存在 $(wc -c <"$f") 字节" || echo 缺失)"
+	done
+
+	out ""
+	out "== 无线接口 =="
+	iw dev 2>/dev/null | sed 's/^/  /' || out "  (iw 不可用)"
+	phy="$(detect_phy)"
+	[ -n "$phy" ] && out "  已注册 phy$phy"
+	[ -d /sys/class/net ] && out "  网卡: $(ls /sys/class/net | tr '\n' ' ')"
+
+	out ""
+	out "== 热点/客户端 =="
+	cnt=0
+	for ifn in $(iw dev 2>/dev/null | awk '/Interface/{print $2}'); do
+		st=$(iw dev "$ifn" station dump 2>/dev/null | grep -c '^Station')
+		out "  $ifn: 已连客户端 $st"
+		cnt=$((cnt + st))
+	done
+	[ "$cnt" = 0 ] && out "  (当前无客户端)"
+
+	out ""
+	out "== 优化状态 =="
+	if [ -f "$MARK" ]; then
+		out "  已应用防掉线参数 ($(cat "$MARK"))"
+		uci -q show wireless 2>/dev/null | grep -E 'disassoc_low_ack|uapsd|dtim|htmode|channel|country|ap_max_inactivity|skip_inactivity' | sed 's/^/    /'
+	else
+		out "  未应用（可在面板点「应用防掉线参数」）"
+	fi
+	out ""
+	out "== 最近 20 条 ath10k/sdio 日志 =="
+	dmesg 2>/dev/null | grep -iE 'ath10k|sdio|brcmf' | tail -n 20 | sed 's/^/  /' || out "  (无法读取 dmesg)"
+}
+
+hostapd_confs() { ls /var/run/hostapd-phy*.conf 2>/dev/null; }
+
+inject_runtime() {
+	# test1 的 luci-app 会在 reload 后重写 /var/run 配置，这里做兜底补齐
+	[ "$(uci -q get wireless.@wifi-iface[0].disassoc_low_ack)" = "0" ] || return 0
+	changed=0
+	for c in $(hostapd_confs); do
+		grep -q '^disassoc_low_ack=0' "$c" || { printf '\ndisassoc_low_ack=0\n' >>"$c"; changed=1; }
+		grep -q '^uapsd_advertisement_enabled=0' "$c" || { printf 'uapsd_advertisement_enabled=0\n' >>"$c"; changed=1; }
+		grep -q '^skip_inactivity_poll=1' "$c" || { printf 'skip_inactivity_poll=1\n' >>"$c"; changed=1; }
+		grep -q '^ap_max_inactivity=' "$c" || { printf 'ap_max_inactivity=1800\n' >>"$c"; changed=1; }
+	done
+	if [ "$changed" = 1 ]; then
+		pid=$(pgrep -f 'hostapd.*phy' | head -n 1)
+		[ -n "$pid" ] && kill -HUP "$pid" 2>/dev/null && say "已把参数注入运行中的 hostapd 并 HUP"
+	fi
+}
+
+do_apply() {
+	rad=$(radio_name); ifc=$(iface_name)
+	[ -n "$rad" ] || { out "找不到 wireless.@wifi-device[0]，请先在 LuCI 里启用无线"; return 1; }
+
+	uci -q set wireless."$rad".disabled='0'
+	uci -q set wireless."$rad".country='CN'
+	uci -q set wireless."$rad".channel='6'
+	uci -q set wireless."$rad".htmode='HT20'          # 40MHz 在拥挤环境更易误码，先把带宽压成 20
+	uci -q set wireless."$rad".beacon_int='100'
+	uci -q set wireless."$rad".dtim_period='2'
+	uci -q set wireless."$rad".wmm='1'
+	[ -n "$ifc" ] && uci -q set wireless."$ifc".disassoc_low_ack='0'
+	[ -n "$ifc" ] && uci -q set wireless."$ifc".uapsd_advertisement_enabled='0'
+	[ -n "$ifc" ] && uci -q set wireless."$ifc".skip_inactivity_poll='1'
+	[ -n "$ifc" ] && uci -q set wireless."$ifc".ap_max_inactivity='1800'
+	[ -n "$ifc" ] && uci -q set wireless."$ifc".dtim_period='2'
+	uci -q commit wireless
+	say "uci 防掉线参数已写入"
+
+	wifi reload 2>/dev/null || wifi up 2>/dev/null
+	sleep 4
+	inject_runtime
+
+	# 关掉网卡自身省电（QCA9377 SDIO 在省电态下容易丢帧）
+	for ifn in $(iw dev 2>/dev/null | awk '/Interface/{print $2}'); do
+		iw dev "$ifn" set power_save off 2>/dev/null
+	done
+
+	echo "apply $(date '+%F %T') htmode=HT20 channel=6" >"$MARK"
+	out "已应用：HT20 / 固定信道 6 / 关闭低 ACK 踢客户端 / 关闭 U-APSD / 关闭省电"
+	out "提示：若仍偶发掉线，把设备树的 SDIO 频率从 ${SDIO_MHZ:-25}MHz 再降一档（重跑流水线，参数 sdio_mhz=12）。"
+}
+
+do_revert() {
+	rad=$(radio_name); ifc=$(iface_name)
+	for k in disassoc_low_ack uapsd_advertisement_enabled skip_inactivity_poll ap_max_inactivity dtim_period; do
+		[ -n "$ifc" ] && uci -q delete wireless."$ifc".$k
+	done
+	[ -n "$rad" ] && uci -q delete wireless."$rad".beacon_int
+	[ -n "$rad" ] && uci -q delete wireless."$rad".dtim_period
+	[ -n "$rad" ] && uci -q set wireless."$rad".htmode='HT40'
+	uci -q commit wireless
+	rm -f "$MARK"
+	wifi reload 2>/dev/null
+	say "已恢复默认"
+	out "已删除优化参数并重载无线"
+}
+
+do_watchdog() {
+	# procd 常驻：每 5 分钟确认 wlan 接口与 hostapd 还在，掉线自动拉起
+	say "watchdog 启动"
+	while :; do
+		sleep 300
+		up=0
+		for ifn in $(iw dev 2>/dev/null | awk '/Interface/{print $2}'); do
+			up=1
+		done
+		if [ "$up" = 0 ]; then
+			say "未发现 wlan 接口，执行 wifi reload"
+			wifi reload 2>/dev/null || wifi up 2>/dev/null
+			sleep 5
+		fi
+		if ! pgrep -f 'hostapd.*phy' >/dev/null 2>&1 && [ -f "$MARK" ]; then
+			say "hostapd 不在运行，重新拉起"
+			wifi reload 2>/dev/null
+			sleep 5
+		fi
+		inject_runtime
+	done
+}
+
+case "$1" in
+	status) do_status ;;
+	apply) do_apply ;;
+	revert) do_revert ;;
+	restart) wifi reload 2>/dev/null; sleep 3; inject_runtime; out "无线已重启" ;;
+	watchdog) do_watchdog ;;
+	log) dmesg 2>/dev/null | grep -iE 'ath10k|sdio|hostapd|deauth|disassoc' | tail -n 60 ;;
+	*) echo "用法: $0 {status|apply|revert|restart|watchdog|log}" ;;
+esac

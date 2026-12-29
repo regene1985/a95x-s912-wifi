@@ -1,0 +1,15 @@
+{
+	"luci-app-a95xwifi": {
+		"description": "Grant access to the A95X onboard Wi-Fi panel",
+		"read": {
+			"file": {
+				"/usr/sbin/a95xwifi": [ "exec" ]
+			}
+		},
+		"write": {
+			"file": {
+				"/usr/sbin/a95xwifi": [ "exec" ]
+			}
+		}
+	}
+}

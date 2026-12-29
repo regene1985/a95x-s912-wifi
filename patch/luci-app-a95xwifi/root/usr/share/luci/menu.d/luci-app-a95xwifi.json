@@ -1,0 +1,13 @@
+{
+	"admin/status/a95xwifi": {
+		"title": "板载 Wi-Fi",
+		"order": 55,
+		"action": {
+			"type": "view",
+			"path": "a95xwifi/overview"
+		},
+		"depends": {
+			"acl": [ "luci-app-a95xwifi" ]
+		}
+	}
+}

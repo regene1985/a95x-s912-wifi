@@ -1,0 +1,37 @@
+#!/bin/sh
+# /etc/uci-defaults/90-a95xwifi —— 首次启动时把无线调到可用的默认值（只做一次）
+# 不覆盖用户已设置的 SSID / 密码 / 加密方式，只改射频与稳定性相关项
+
+[ -f /etc/config/wireless ] || exit 0
+
+rad=$(uci -q get wireless.@wifi-device[0] 2>/dev/null)
+ifc=$(uci -q get wireless.@wifi-iface[0] 2>/dev/null)
+
+if [ -n "$rad" ]; then
+	# 板载 QCA9377 只支持 2.4GHz；默认 20MHz、信道 6，避免与周边 40MHz 打架
+	uci -q set wireless."$rad".disabled='0'
+	uci -q set wireless."$rad".band='2g'
+	uci -q set wireless."$rad".channel='6'
+	uci -q set wireless."$rad".htmode='HT20'
+	[ -z "$(uci -q get wireless."$rad".country)" ] && uci -q set wireless."$rad".country='CN'
+	uci -q set wireless."$rad".dtim_period='2'
+	uci -q set wireless."$rad".wmm='1'
+fi
+
+if [ -n "$ifc" ]; then
+	# 面板默认关闭（本次适配沿用测试版的保守策略），需要开热点时在 LuCI 里启用
+	uci -q set wireless."$ifc".disabled='1'
+	[ -z "$(uci -q get wireless."$ifc".ssid)" ] && uci -q set wireless."$ifc".ssid='OpenWrt-A95X'
+	[ -z "$(uci -q get wireless."$ifc".encryption)" ] && uci -q set wireless."$ifc".encryption='none'
+	uci -q set wireless."$ifc".disassoc_low_ack='0'
+	uci -q set wireless."$ifc".uapsd_advertisement_enabled='0'
+	uci -q set wireless."$ifc".skip_inactivity_poll='1'
+	uci -q set wireless."$ifc".ap_max_inactivity='1800'
+fi
+
+uci -q commit wireless
+
+# 跑一次状态登记，方便用户第一次登录就在面板看到结果
+[ -x /usr/sbin/a95xwifi ] && /usr/sbin/a95xwifi status >/tmp/a95xwifi-firstboot.txt 2>&1
+
+exit 0

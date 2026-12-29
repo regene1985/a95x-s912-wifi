@@ -1,0 +1,137 @@
+#!/bin/sh
+# 把补丁写入已挂载的 OpenWrt rootfs（btrfs）。
+# 用法: ROOT=/mnt/root SDIO_MHZ=25 sh build/apply-rootfs.sh
+#   ROOT 为空时表示直接写当前系统（在板子上跑时）
+#   FETCH_FIRMWARE=1 时，若镜像里缺 QCA9377 固件会尝试联网补齐（构建机上用）
+set -eu
+
+ROOT=${ROOT:-}
+SDIO_MHZ=${SDIO_MHZ:-25}
+FETCH_FIRMWARE=${FETCH_FIRMWARE:-0}
+HERE=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+P="$HERE/patch"
+REPORT="$ROOT/root/a95x-opt2-build-report.txt"
+
+log() { printf '[apply-rootfs] %s\n' "$*"; }
+rep() { printf '%s\n' "$*" >>"$REPORT"; }
+warn() { printf '[apply-rootfs][WARN] %s\n' "$*"; rep "WARN  $*"; }
+
+put() { # put <src> <dst-in-rootfs> <mode>
+	[ -f "$1" ] || { warn "补丁文件缺失: $1"; return 0; }
+	install -D -m "$3" "$1" "$ROOT$2"
+}
+
+rm -f "$REPORT"
+rep "A95X S912 / QCA9377 OpenWrt 构建报告  $(date -u '+%F %T UTC')"
+rep "SDIO 目标频率: ${SDIO_MHZ} MHz"
+rep "-----------------------------------------------"
+
+# ---------- 1. 设备树：确认 SDIO 已适配（rebuild.py 已写入，这里只校验） ----------
+log "检查 BOOT 分区设备树是否已适配"
+DTB_GUESS=""
+for d in /mnt/boot /boot /tmp/boot; do
+	[ -f "$d/dtb/amlogic/meson-gxm-nexbox-a1.dtb" ] && DTB_GUESS="$d/dtb/amlogic/meson-gxm-nexbox-a1.dtb" && break
+done
+if [ -n "$DTB_GUESS" ]; then
+	if out=$(python3 "$HERE/build/dtb-check.py" "$DTB_GUESS" 2>&1); then
+		rep "DTB  $out"; log "设备树 $out"
+	else
+		warn "设备树校验失败: $out"
+	fi
+else
+	warn "没找到 BOOT 分区（构建机需先挂载 p1 到 /mnt/boot）"
+fi
+
+# ---------- 2. 固件：QCA9377 的 firmware-5.bin / board-2.bin ----------
+FW="$ROOT/lib/firmware/ath10k/QCA9377/hw1.0"
+need_fw=0
+for f in firmware-5.bin board-2.bin; do
+	[ -s "$FW/$f" ] || need_fw=1
+done
+if [ "$need_fw" = 1 ] && [ "$FETCH_FIRMWARE" = 1 ]; then
+	log "镜像缺 QCA9377 固件，尝试联网补齐"
+	mkdir -p "$FW"
+	BASE="https://raw.githubusercontent.com/kvalo/ath10k-firmware/master/QCA9377/hw1.0"
+	for f in firmware-5.bin board-2.bin; do
+		[ -s "$FW/$f" ] && continue
+		curl -fsSL --retry 3 --max-time 120 "$BASE/$f" -o "$FW/$f" || warn "下载 $f 失败"
+	done
+fi
+for f in firmware-5.bin board-2.bin; do
+	if [ -s "$FW/$f" ]; then
+		rep "固件  $f = $(wc -c <"$FW/$f") 字节"
+	else
+		warn "缺固件 $f（ath10k_sdio 无法初始化网卡）"
+	fi
+done
+
+# ---------- 3. 内核模块盘点：ath10k_sdio + USB 网卡 ----------
+KMOD_DIR=""
+for d in "$ROOT"/lib/modules/*/; do
+	[ -d "$d" ] && KMOD_DIR="$d"
+done
+if [ -n "$KMOD_DIR" ]; then
+	KV=$(basename "$KMOD_DIR")
+	rep "内核   $KV"
+	if find "$KMOD_DIR" -name 'ath10k_sdio.ko*' | grep -q .; then
+		rep "模块   ath10k_sdio.ko 存在"
+	else
+		warn "ath10k_sdio.ko 不在 rootfs（内核 config 有 =m，但模块文件未打入）"
+	fi
+	usb_list=""
+	for m in usbnet cdc_ether rndis_host cdc_ncm cdc_mbim cdc_eem ax88179_178a asix dm9601 smsc95xx mcs7830; do
+		if find "$KMOD_DIR" -name "$m.ko*" | grep -q .; then
+			usb_list="$usb_list $m"
+		else
+			usb_list="$usb_list -$m"
+		fi
+	done
+	rep "USB 网卡模块:$usb_list   （前缀 - 表示镜像里没有）"
+else
+	warn "找不到 /lib/modules，模块清单跳过"
+fi
+
+# ---------- 4. 管理脚本 / 服务 / 首启默认值 ----------
+log "安装 a95xwifi 管理脚本与服务"
+put "$P/a95xwifi" /usr/sbin/a95xwifi 755
+put "$P/a95xwifi.init" /etc/init.d/a95xwifi 755
+put "$P/90-a95xwifi" /etc/uci-defaults/90-a95xwifi 755
+mkdir -p "$ROOT/etc/rc.d"
+ln -sf ../init.d/a95xwifi "$ROOT/etc/rc.d/S99a95xwifi"
+ln -sf ../init.d/a95xwifi "$ROOT/etc/rc.d/K10a95xwifi"
+
+# ---------- 5. LuCI 面板 ----------
+log "安装 LuCI 面板「板载 Wi-Fi」"
+L="$P/luci-app-a95xwifi"
+mkdir -p "$ROOT/usr/share/luci/menu.d" "$ROOT/usr/share/rpcd/acl.d" \
+	"$ROOT/www/luci-static/resources/view/a95xwifi"
+put "$L/root/usr/share/luci/menu.d/luci-app-a95xwifi.json" /usr/share/luci/menu.d/luci-app-a95xwifi.json 644
+put "$L/root/usr/share/rpcd/acl.d/luci-app-a95xwifi.json" /usr/share/rpcd/acl.d/luci-app-a95xwifi.json 644
+put "$L/htdocs/luci-static/resources/view/a95xwifi/overview.js" /www/luci-static/resources/view/a95xwifi/overview.js 644
+
+# ---------- 6. USB 网络：开机加载网卡驱动 ----------
+log "安装 USB 网卡开机加载服务"
+cat >"$ROOT/etc/init.d/a95xusbnet" <<'EOS'
+#!/bin/sh /etc/rc.common
+# 开机加载 USB 网卡驱动（USB 网口 / 手机 USB 共享 / 4G 模块的网口模式）
+START=19
+STOP=90
+start() {
+	for m in usbnet cdc_ether rndis_host cdc_ncm cdc_mbim cdc_eem \
+	         ax88179_178a asix dm9601 smsc95xx mcs7830 huawei_cdc_ncm qmi_wwan; do
+		modprobe -q "$m" 2>/dev/null
+	done
+}
+EOS
+chmod 755 "$ROOT/etc/init.d/a95xusbnet"
+ln -sf ../init.d/a95xusbnet "$ROOT/etc/rc.d/S19a95xusbnet"
+
+# ---------- 7. 收尾 ----------
+if [ -d "$ROOT/tmp" ]; then
+	rm -f "$ROOT"/tmp/luci-indexcache* 2>/dev/null || true
+	rm -rf "$ROOT"/tmp/luci-modulecache 2>/dev/null || true
+fi
+rep "-----------------------------------------------"
+rep "完成。开机后：状态 → 板载 Wi-Fi"
+log "完成，报告写入 /root/a95x-opt2-build-report.txt"
+cat "$REPORT"

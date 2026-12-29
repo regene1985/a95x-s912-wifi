@@ -1,0 +1,143 @@
+name: 构建 A95X S912 QCA9377 固件
+
+on:
+  workflow_dispatch:
+    inputs:
+      sdio_mhz:
+        description: 'SDIO 总线频率（MHz，越小越稳：25 / 12）'
+        required: true
+        default: '25'
+      publish_release:
+        description: '构建完成后发布 Release'
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: a95x-opt2
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - name: 检出仓库
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: 环境准备
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq btrfs-progs dosfstools
+
+      - name: 下载上游底包并校验
+        run: |
+          set -euo pipefail
+          url='https://github.com/ophub/amlogic-s9xxx-openwrt/releases/download/OpenWrt_openwrt_main_save_2026.12/openwrt_official_amlogic_s912_k6.18.68_2026.12.16.img.gz'
+          curl --proto '=https' --proto-redir '=https' -fsSL --retry 4 --max-time 900 "$url" -o "$RUNNER_TEMP/base.img.gz"
+          echo '1815fc8bd7fcc3fb23e0af2ac2a79ff1f07488337457be4f93fb3b3ef1b75260  '"$RUNNER_TEMP"'/base.img.gz' | sha256sum -c -
+
+      - name: 套用 QCA9377 设备树适配（上游 rebuild.py）
+        run: |
+          set -euo pipefail
+          python3 rebuild.py "$RUNNER_TEMP/base.img.gz" "$RUNNER_TEMP/result"
+          ls -l "$RUNNER_TEMP/result"
+
+      - name: 解压镜像
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/result"
+          gunzip -c A95X-S912-*-test1.img.gz > "$RUNNER_TEMP/a95x.img"
+          ls -l "$RUNNER_TEMP/a95x.img"
+
+      - name: 挂载 BOOT 与 rootfs
+        run: |
+          set -euo pipefail
+          sudo mkdir -p /mnt/boot /mnt/root
+          sudo mount -o loop,offset=4194304 "$RUNNER_TEMP/a95x.img" /mnt/boot
+          sudo mount -o loop,offset=406847488 "$RUNNER_TEMP/a95x.img" /mnt/root
+          echo '--- BOOT ---'; ls /mnt/boot | head
+          echo '--- rootfs ---'; ls /mnt/root | head
+
+      - name: 调整 SDIO 频率并复核设备树
+        run: |
+          set -euo pipefail
+          DTB=/mnt/boot/dtb/amlogic/meson-gxm-nexbox-a1.dtb
+          sudo python3 build/tune-dtb.py "$DTB" '${{ inputs.sdio_mhz }}'
+          sudo python3 build/dtb-check.py "$DTB"
+          echo '--- 原版备份仍在 ---'; ls -l /mnt/boot/stock/
+
+      - name: 写入 rootfs 补丁（面板 / 防掉线 / USB 网卡）
+        run: |
+          set -euo pipefail
+          sudo ROOT=/mnt/root FETCH_FIRMWARE=1 SDIO_MHZ='${{ inputs.sdio_mhz }}' bash build/apply-rootfs.sh
+          sudo cp /mnt/root/root/a95x-opt2-build-report.txt "$RUNNER_TEMP/build-report.txt"
+          cat "$RUNNER_TEMP/build-report.txt"
+
+      - name: 卸载并压缩
+        run: |
+          set -euo pipefail
+          sync
+          sudo umount /mnt/boot /mnt/root
+          name="A95X-S912-QCA9377-OpenWrt-opt2-sdio${{ inputs.sdio_mhz }}MHz.img.gz"
+          gzip -6 -c "$RUNNER_TEMP/a95x.img" > "$RUNNER_TEMP/$name"
+          cd "$RUNNER_TEMP"
+          sha256sum "$name" | tee "$name.sha256"
+          ls -l "$name"
+
+      - name: 构建摘要
+        run: |
+          {
+            echo '## A95X S912 / QCA9377 固件构建完成'
+            echo ''
+            echo '| 项目 | 值 |'
+            echo '| --- | --- |'
+            echo "| SDIO 频率 | ${{ inputs.sdio_mhz }} MHz |"
+            echo "| 文件大小 | $(stat -c %s "$RUNNER_TEMP"/A95X-S912-QCA9377-OpenWrt-opt2-sdio${{ inputs.sdio_mhz }}MHz.img.gz) 字节 |"
+            echo "| SHA-256 | \`$(cut -d' ' -f1 "$RUNNER_TEMP"/A95X-S912-QCA9377-OpenWrt-opt2-sdio${{ inputs.sdio_mhz }}MHz.img.gz.sha256)\` |"
+            echo ''
+            echo '```'
+            cat "$RUNNER_TEMP/build-report.txt"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: 上传构建产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: A95X-S912-QCA9377-opt2-sdio${{ inputs.sdio_mhz }}MHz
+          path: |
+            $RUNNER_TEMP/A95X-S912-QCA9377-OpenWrt-opt2-sdio${{ inputs.sdio_mhz }}MHz.img.gz
+            $RUNNER_TEMP/A95X-S912-QCA9377-OpenWrt-opt2-sdio${{ inputs.sdio_mhz }}MHz.img.gz.sha256
+            $RUNNER_TEMP/build-report.txt
+          compression-level: 0
+          retention-days: 14
+
+      - name: 发布 Release
+        if: ${{ inputs.publish_release }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="opt2-${{ github.run_number }}-sdio${{ inputs.sdio_mhz }}mhz"
+          {
+            echo "A95X · S912 · Fn-Link 8223A-SR (QCA9377 SDIO) · OpenWrt opt2"
+            echo ''
+            echo "SDIO: ${{ inputs.sdio_mhz }} MHz；底包 ophub OpenWrt main 2026.12.16 (k6.18.68-ophub)。"
+            echo ''
+            echo '```'
+            cat "$RUNNER_TEMP/build-report.txt"
+            echo '```'
+            echo ''
+            echo "写入方式：balenaEtcher 选 .img.gz 写 U 盘；开机后 状态 → 板载 Wi-Fi。"
+          } > "$RUNNER_TEMP/notes.md"
+          gh release create "$tag" \
+            "$RUNNER_TEMP/A95X-S912-QCA9377-OpenWrt-opt2-sdio${{ inputs.sdio_mhz }}MHz.img.gz" \
+            "$RUNNER_TEMP/A95X-S912-QCA9377-OpenWrt-opt2-sdio${{ inputs.sdio_mhz }}MHz.img.gz.sha256" \
+            --title "A95X S912 QCA9377 opt2 (SDIO ${{ inputs.sdio_mhz }}MHz)" \
+            --notes-file "$RUNNER_TEMP/notes.md" \
+            --repo "$GITHUB_REPOSITORY"
