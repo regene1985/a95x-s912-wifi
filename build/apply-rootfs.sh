@@ -66,6 +66,19 @@ for f in firmware-5.bin board-2.bin; do
 	fi
 done
 
+# ---------- 2.5 构建期直接改写 /etc/config/wireless（不依赖首启脚本）----------
+WL="$ROOT/etc/config/wireless"
+if [ -f "$WL" ]; then
+	if python3 "$HERE/build/fix-wireless.py" "$WL" >/tmp/wl.out 2>/tmp/wl.err; then
+		rep "出厂 wireless 已在构建期改写（开机即生效，无需首启脚本）"
+		while IFS= read -r l; do rep "  | $l"; done </tmp/wl.out
+	else
+		warn "改写 wireless 失败，回落首启脚本：$(cat /tmp/wl.err)"
+	fi
+else
+	warn "镜像内无 /etc/config/wireless，改由首启脚本创建"
+fi
+
 # ---------- 3. 内核模块盘点：ath10k_sdio + USB 网卡 ----------
 KMOD_DIR=""
 for d in "$ROOT"/lib/modules/*/; do
