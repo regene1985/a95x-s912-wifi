@@ -1,6 +1,6 @@
 {
-	"admin/status/a95xwifi": {
-		"title": "板载 Wi-Fi",
+	"admin/status/a95xwifiopt": {
+		"title": "板载 Wi-Fi (opt2)",
 		"order": 55,
 		"action": {
 			"type": "view",
