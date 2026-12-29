@@ -58,11 +58,18 @@ jobs:
       - name: 挂载 BOOT 与 rootfs
         run: |
           set -euo pipefail
+          sudo modprobe btrfs || true
           sudo mkdir -p /mnt/boot /mnt/root
-          sudo mount -o loop,offset=4194304 "$RUNNER_TEMP/a95x.img" /mnt/boot
-          sudo mount -o loop,offset=406847488 "$RUNNER_TEMP/a95x.img" /mnt/root
+          # 同一个镜像文件要挂两个分区：必须各自建独立 loop 设备，不能两次 mount -o loop,offset
+          LOOP1=$(sudo losetup -f --show --offset 4194304 --sizelimit 401604608 "$RUNNER_TEMP/a95x.img")
+          LOOP2=$(sudo losetup -f --show --offset 406847488 "$RUNNER_TEMP/a95x.img")
+          echo "LOOP1=$LOOP1" >>"$GITHUB_ENV"
+          echo "LOOP2=$LOOP2" >>"$GITHUB_ENV"
+          sudo mount "$LOOP1" /mnt/boot
+          sudo mount "$LOOP2" /mnt/root
           echo '--- BOOT ---'; ls /mnt/boot | head
           echo '--- rootfs ---'; ls /mnt/root | head
+          echo '--- 分区识别 ---'; sudo file -s "$LOOP1" "$LOOP2" || true
 
       - name: 调整 SDIO 频率并复核设备树
         run: |
@@ -84,6 +91,7 @@ jobs:
           set -euo pipefail
           sync
           sudo umount /mnt/boot /mnt/root
+          sudo losetup -D
           name="A95X-S912-QCA9377-OpenWrt-opt2-sdio${{ inputs.sdio_mhz }}MHz.img.gz"
           gzip -6 -c "$RUNNER_TEMP/a95x.img" > "$RUNNER_TEMP/$name"
           cd "$RUNNER_TEMP"
