@@ -40,6 +40,14 @@ if [ -z "$ifc" ]; then
 	uci set wireless.$ifc.key="$AP_KEY"
 fi
 uci set wireless.$ifc.disabled='0'
+# 底包 wifi detect 生成的默认是 ssid 'OpenWrt' + 无加密，这里统一成出厂值
+[ -n "$(uci -q get wireless.$ifc.ssid)" ] || uci set wireless.$ifc.ssid="$AP_SSID"
+[ "$(uci -q get wireless.$ifc.ssid)" = "OpenWrt" ] && uci set wireless.$ifc.ssid="$AP_SSID"
+enc=$(uci -q get wireless.$ifc.encryption)
+if [ -z "$enc" ] || [ "$enc" = "none" ]; then
+	uci set wireless.$ifc.encryption='psk2+ccmp'
+	uci set wireless.$ifc.key="$AP_KEY"
+fi
 
 # ---- 防掉线 / 省电兼容参数（这次实地验证有效的那一套）----
 uci set wireless.$ifc.disassoc_low_ack='0'
