@@ -1,0 +1,21 @@
+#!/bin/sh /etc/rc.common
+# 首次开机：等射频就绪 → 写入出厂无线参数 → reload 一次 → 打标记，此后不再干预
+START=95
+STOP=05
+
+start() {
+	[ -e /etc/a95x-wifi-applied ] && return 0
+	(
+		i=0
+		while [ "$i" -lt 60 ]; do
+			iw dev 2>/dev/null | grep -q 'Interface ' && break
+			sleep 2
+			i=$((i+1))
+		done
+		sh /usr/libexec/a95x-ap-defaults || { logger -t a95x "首次开机写参数失败，下次开机重试"; exit 1; }
+		wifi reload
+		sleep 4
+		logger -t a95x "首次开机已写入出厂无线参数（5G/ch36/VHT20/18dBm + 防掉线）"
+		touch /etc/a95x-wifi-applied
+	) &
+}

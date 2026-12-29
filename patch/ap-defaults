@@ -1,0 +1,57 @@
+#!/bin/sh
+# A95X S912 / QCA9377 —— 板载 Wi-Fi 出厂参数（可重复执行）
+# 由首启服务 a95xfirstboot 调用：等射频就绪后再写，避免无线配置还没生成就空跑。
+
+AP_SSID="${AP_SSID:-A95X-WiFi}"
+AP_KEY="${AP_KEY:-a95x12345}"
+
+# 无线配置不存在时先让系统生成（此时 phy 必须已就绪）
+if [ ! -f /etc/config/wireless ]; then
+	wifi detect > /etc/config/wireless 2>/dev/null
+	[ -s /etc/config/wireless ] || { echo "[a95x-ap] 系统仍未生成无线配置，稍后重试"; exit 1; }
+fi
+
+dev=$(uci show wireless 2>/dev/null | sed -n "s/^wireless\.\([^.]*\)=wifi-device$/\1/p" | head -1)
+if [ -z "$dev" ]; then
+	wifi detect > /etc/config/wireless 2>/dev/null
+	dev=$(uci show wireless 2>/dev/null | sed -n "s/^wireless\.\([^.]*\)=wifi-device$/\1/p" | head -1)
+fi
+[ -n "$dev" ] || { echo "[a95x-ap] 找不到 radio，退出（下次开机重试）"; exit 1; }
+
+# ---- 射频：5G / ch36 / VHT20 / 18dBm（实测唯一稳定组合，2026-12-29 验证）----
+uci set wireless.$dev.disabled='0'
+uci set wireless.$dev.band='5g'
+uci set wireless.$dev.channel='36'
+uci set wireless.$dev.htmode='VHT20'
+uci set wireless.$dev.txpower='18'
+uci set wireless.$dev.country='CN'
+uci set wireless.$dev.noscan='1'
+
+# ---- AP 接口：已有就沿用，没有就建 ----
+ifc=$(uci show wireless 2>/dev/null | sed -n "s/^wireless\.\([^.]*\)\.mode='ap'$/\1/p" | head -1)
+if [ -z "$ifc" ]; then
+	uci set wireless.a95xap=wifi-iface
+	ifc=a95xap
+	uci set wireless.$ifc.device="$dev"
+	uci set wireless.$ifc.network='lan'
+	uci set wireless.$ifc.mode='ap'
+	uci set wireless.$ifc.ssid="$AP_SSID"
+	uci set wireless.$ifc.encryption='psk2+ccmp'
+	uci set wireless.$ifc.key="$AP_KEY"
+fi
+uci set wireless.$ifc.disabled='0'
+
+# ---- 防掉线 / 省电兼容参数（这次实地验证有效的那一套）----
+uci set wireless.$ifc.disassoc_low_ack='0'
+uci set wireless.$ifc.skip_inactivity_poll='1'
+uci set wireless.$ifc.uapsd='0'
+uci set wireless.$ifc.dtim_period='2'
+uci set wireless.$ifc.ieee80211w='0'
+uci set wireless.$ifc.wpa_group_rekey='86400'
+uci set wireless.$ifc.ap_max_inactivity='3600'
+uci set wireless.$ifc.wmm='1'
+
+uci commit wireless
+echo "[a95x-ap] 已写入 radio=$dev iface=$ifc"
+uci show wireless | grep -E "band=|channel=|htmode=|ssid=|disassoc_low_ack=|uapsd=|dtim_period=" || true
+exit 0

@@ -119,9 +119,18 @@ rm -f "$ROOT/etc/rc.d/S99a95xwifi" "$ROOT/etc/rc.d/K10a95xwifi" 2>/dev/null || t
 # 首启写入的出厂参数（比面板更早、更可靠，不会被子系统覆盖）
 put "$P/91-a95x-ap" /etc/uci-defaults/91-a95x-ap 755
 put "$P/92-a95x-net" /etc/uci-defaults/92-a95x-net 755
-rep "出厂   AP 参数（2.4G/ch6/HT20/18dBm + 防掉线全套）由 91-a95x-ap 首启写入"
+put "$P/ap-defaults" /usr/libexec/a95x-ap-defaults 755
+put "$P/a95xfirstboot.init" /etc/init.d/a95xfirstboot 755
+ln -sf ../init.d/a95xfirstboot "$ROOT/etc/rc.d/S95a95xfirstboot"
+rep "出厂   AP 参数（5G/ch36/VHT20/18dBm + 防掉线全套）由 /usr/libexec/a95x-ap-defaults 写入"
 rep "出厂   lan 静态 / DNS 固定上游 / IPv6 通告关闭 / flow offload 由 92-a95x-net 首启写入"
 rep "看护   a95xwifi 未设为开机自启（仅手动执行，避免定时 wifi reload）"
+rep "首启   a95xfirstboot(S95) 等射频就绪后写入并 reload 一次，随后打标记 /etc/a95x-wifi-applied"
+if [ -s "$ROOT/usr/libexec/a95x-ap-defaults" ] && [ -x "$ROOT/etc/init.d/a95xfirstboot" ]; then
+	rep "校验   首启服务与出厂参数脚本均已就位"
+else
+	warn "首启服务或出厂参数脚本缺失"
+fi
 
 # ---------- 5. LuCI 面板 ----------
 log "安装 LuCI 面板「板载 Wi-Fi」"
