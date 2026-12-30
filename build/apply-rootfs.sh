@@ -116,20 +116,41 @@ put "$P/90-a95xwifi" /etc/uci-defaults/90-a95xwifi 755
 mkdir -p "$ROOT/etc/rc.d"
 rm -f "$ROOT/etc/rc.d/S99a95xwifi" "$ROOT/etc/rc.d/K10a95xwifi" 2>/dev/null || true
 
-# 首启写入的出厂参数（比面板更早、更可靠，不会被子系统覆盖）
+# 出厂 /etc/config/wireless：镜像里直接带完整配置，开机即最终状态，不依赖任何首启脚本
+# （历次失败根因：底包不带该文件，首启脚本跑在配置生成之前 → 静默空跑）
+if [ ! -s "$ROOT/etc/config/wireless" ]; then
+	put "$P/wireless-default" /etc/config/wireless 644
+	log "已内置 /etc/config/wireless（5G/ch36/VHT20/18dBm + 防掉线 7 项）"
+	rep "出厂   已内置 /etc/config/wireless 全文（SSID A95X-WiFi / 5G / ch36 / VHT20 / 18dBm）"
+else
+	log "镜像自带 wireless，交由 fix-wireless.py 块级改写"
+	rep "出厂   镜像自带 /etc/config/wireless，已块级改写"
+fi
+if [ -s "$ROOT/etc/config/wireless" ]; then
+	miss=""
+	for k in disassoc_low_ack ap_max_inactivity skip_inactivity_poll dtim_period ieee80211w wpa_group_rekey; do
+		grep -q "$k" "$ROOT/etc/config/wireless" || miss="$miss $k"
+	done
+	if [ -z "$miss" ]; then
+		rep "校验   防掉线 6 项在镜像内均已存在（无需开机后 SSH 再跑命令）"
+	else
+		warn "镜像内 wireless 缺参数:$miss"
+	fi
+fi
+
+# 首启兜底：参数漂移或被重置时自动重写（每次开机检查，在位则不动）
 put "$P/91-a95x-ap" /etc/uci-defaults/91-a95x-ap 755
 put "$P/92-a95x-net" /etc/uci-defaults/92-a95x-net 755
 put "$P/ap-defaults" /usr/libexec/a95x-ap-defaults 755
 put "$P/a95xfirstboot.init" /etc/init.d/a95xfirstboot 755
 ln -sf ../init.d/a95xfirstboot "$ROOT/etc/rc.d/S95a95xfirstboot"
-rep "出厂   AP 参数（5G/ch36/VHT20/18dBm + 防掉线全套）由 /usr/libexec/a95x-ap-defaults 写入"
 rep "出厂   lan 静态 / DNS 固定上游 / IPv6 通告关闭 / flow offload 由 92-a95x-net 首启写入"
 rep "看护   a95xwifi 未设为开机自启（仅手动执行，避免定时 wifi reload）"
-rep "首启   a95xfirstboot(S95) 等射频就绪后写入并 reload 一次，随后打标记 /etc/a95x-wifi-applied"
+rep "守卫   a95xfirstboot(S95) 每次开机校验参数漂移，在位则不动、缺失才重写并 reload 一次"
 if [ -s "$ROOT/usr/libexec/a95x-ap-defaults" ] && [ -x "$ROOT/etc/init.d/a95xfirstboot" ]; then
-	rep "校验   首启服务与出厂参数脚本均已就位"
+	rep "校验   守卫服务与出厂参数脚本均已就位"
 else
-	warn "首启服务或出厂参数脚本缺失"
+	warn "守卫服务或出厂参数脚本缺失"
 fi
 
 # ---------- 5. LuCI 面板 ----------

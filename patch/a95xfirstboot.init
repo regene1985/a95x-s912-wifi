@@ -1,21 +1,51 @@
 #!/bin/sh /etc/rc.common
-# 首次开机：等射频就绪 → 写入出厂无线参数 → reload 一次 → 打标记，此后不再干预
+# 出厂无线参数守卫（每次开机检查，参数在位就绝不动手）
+# v9 变化：判定射频就绪不再用 iw（iw 缺失时会白等 120s 且不重试）；改为看 /etc/config/wireless 里有没有 wifi-device 段。
 START=95
 STOP=05
 
+radio_sec() { uci -q show wireless 2>/dev/null | sed -n 's/^wireless\.\([^.]*\)=wifi-device$/\1/p' | head -1; }
+ap_sec()    { uci -q show wireless 2>/dev/null | sed -n "s/^wireless\.\([^.]*\)\.mode='ap'$/\1/p" | head -1; }
+
+# 参数漂移检测：需要重写返回 0，一切都对返回 1
+drifted() {
+	local d
+	d="$(ap_sec)"
+	[ -n "$(radio_sec)" ] && [ -n "$d" ] || return 0
+	[ "$(uci -q get wireless.@wifi-device[0].channel)" = "36" ] || return 0
+	[ "$(uci -q get wireless.@wifi-device[0].htmode)" = "VHT20" ] || return 0
+	[ "$(uci -q get wireless.$d.disassoc_low_ack)" = "0" ] || return 0
+	[ "$(uci -q get wireless.$d.ap_max_inactivity)" = "3600" ] || return 0
+	[ "$(uci -q get wireless.$d.skip_inactivity_poll)" = "1" ] || return 0
+	[ "$(uci -q get wireless.$d.dtim_period)" = "2" ] || return 0
+	[ "$(uci -q get wireless.$d.ieee80211w)" = "0" ] || return 0
+	[ "$(uci -q get wireless.$d.wpa_group_rekey)" = "86400" ] || return 0
+	return 1
+}
+
 start() {
-	[ -e /etc/a95x-wifi-applied ] && return 0
+	# 镜像已内置 /etc/config/wireless：首启时参数本来就在位，这条直接跳过，不会 reload
+	if ! drifted; then
+		[ -e /etc/a95x-wifi-applied ] || touch /etc/a95x-wifi-applied
+		logger -t a95x "出厂无线参数在位（5G/ch36/VHT20 + 防掉线 7 项），不做改动"
+		return 0
+	fi
+	logger -t a95x "检测到无线参数缺失/漂移，开始重写"
 	(
 		i=0
-		while [ "$i" -lt 60 ]; do
-			iw dev 2>/dev/null | grep -q 'Interface ' && break
+		while [ "$i" -lt 45 ]; do
+			[ -n "$(radio_sec)" ] && break
 			sleep 2
 			i=$((i+1))
 		done
-		sh /usr/libexec/a95x-ap-defaults || { logger -t a95x "首次开机写参数失败，下次开机重试"; exit 1; }
+		if [ -z "$(radio_sec)" ]; then
+			logger -t a95x "等射频超时 90s，本次不写入，下次开机重试"
+			exit 1
+		fi
+		sh /usr/libexec/a95x-ap-defaults || { logger -t a95x "写入出厂参数失败，下次开机重试"; exit 1; }
 		wifi reload
-		sleep 4
-		logger -t a95x "首次开机已写入出厂无线参数（5G/ch36/VHT20/18dBm + 防掉线）"
+		sleep 5
+		logger -t a95x "出厂无线参数已写入并 reload：ssid=$(uci -q get wireless.@wifi-iface[0].ssid) band=$(uci -q get wireless.@wifi-device[0].band) ch=$(uci -q get wireless.@wifi-device[0].channel)"
 		touch /etc/a95x-wifi-applied
 	) &
 }
