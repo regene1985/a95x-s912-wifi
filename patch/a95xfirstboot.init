@@ -7,13 +7,12 @@ STOP=05
 radio_sec() { uci -q show wireless 2>/dev/null | sed -n 's/^wireless\.\([^.]*\)=wifi-device$/\1/p' | head -1; }
 ap_sec()    { uci -q show wireless 2>/dev/null | sed -n "s/^wireless\.\([^.]*\)\.mode='ap'$/\1/p" | head -1; }
 
-# 参数漂移检测：需要重写返回 0，一切都对返回 1
+# 参数漂移检测：只盯防掉线 6 项。射频（band/channel/htmode）不参与判定，
+# 否则用 a95x-band 切到 2.4G 后，下次开机会被本服务改回 5G。
 drifted() {
 	local d
 	d="$(ap_sec)"
 	[ -n "$(radio_sec)" ] && [ -n "$d" ] || return 0
-	[ "$(uci -q get wireless.@wifi-device[0].channel)" = "36" ] || return 0
-	[ "$(uci -q get wireless.@wifi-device[0].htmode)" = "VHT20" ] || return 0
 	[ "$(uci -q get wireless.$d.disassoc_low_ack)" = "0" ] || return 0
 	[ "$(uci -q get wireless.$d.ap_max_inactivity)" = "3600" ] || return 0
 	[ "$(uci -q get wireless.$d.skip_inactivity_poll)" = "1" ] || return 0

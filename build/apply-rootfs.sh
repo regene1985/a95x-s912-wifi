@@ -110,6 +110,8 @@ log "安装 a95xwifi 管理脚本与服务"
 put "$P/a95xwifi" /usr/sbin/a95xwifi 755
 put "$P/a95xwifi.init" /etc/init.d/a95xwifi 755
 put "$P/90-a95xwifi" /etc/uci-defaults/90-a95xwifi 755
+put "$P/a95x-band" /usr/sbin/a95x-band 755
+rep "工具   a95x-band 5g|2g|status 一键切频段（单 phy，2.4G/5G 不能同时开）"
 
 # 关键：不链接到 /etc/rc.d —— 开机绝不自动跑「自愈 reload」，
 # 历史上的周期性掉线就是它造成的。需要时手工 /etc/init.d/a95xwifi start。

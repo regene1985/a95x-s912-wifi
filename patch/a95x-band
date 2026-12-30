@@ -1,0 +1,32 @@
+#!/bin/sh
+# a95x-band —— 一键切换板载 QCA9377 的频段
+# QCA9377 是单 phy / 单 MAC，同一时刻只能锁一个信道，2.4G 与 5G 不能同时开。
+# 用法: a95x-band 5g | a95x-band 2g | a95x-band status
+# 只改射频三项，防掉线 6 项原样保留，切完会 reload 一次。
+set -u
+
+dev=$(uci -q show wireless 2>/dev/null | sed -n 's/^wireless\.\([^.]*\)=wifi-device$/\1/p' | head -1)
+[ -n "$dev" ] || { echo "找不到 wifi-device 段，先确认 /etc/config/wireless 存在"; exit 1; }
+
+case "${1:-}" in
+5g|5G|5.0|5.0g)
+	band=5g; ch=36; ht=VHT20 ;;
+2g|2G|2.4|2.4g)
+	band=2g; ch=6; ht=HT20 ;;
+status)
+	echo "band=$(uci -q get wireless.$dev.band) channel=$(uci -q get wireless.$dev.channel) htmode=$(uci -q get wireless.$dev.htmode) txpower=$(uci -q get wireless.$dev.txpower)"
+	exit 0 ;;
+*)
+	echo "用法: a95x-band 5g | a95x-band 2g | a95x-band status"; exit 1 ;;
+esac
+
+uci set wireless.$dev.disabled='0'
+uci set wireless.$dev.band="$band"
+uci set wireless.$dev.channel="$ch"
+uci set wireless.$dev.htmode="$ht"
+uci set wireless.$dev.txpower='18'
+uci commit wireless
+wifi reload
+sleep 4
+echo "已切到 ${band} / ch${ch} / ${ht} / 18dBm"
+uci -q show wireless | grep -E 'band=|channel=|htmode=|txpower=|disassoc_low_ack=|ap_max_inactivity=|dtim_period=' || true
