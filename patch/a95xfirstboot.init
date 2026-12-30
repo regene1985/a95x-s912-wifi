@@ -12,8 +12,8 @@ drifted() {
 	local d
 	d="$(ap_sec)"
 	[ -n "$(radio_sec)" ] && [ -n "$d" ] || return 0
-	[ "$(uci -q get wireless.@wifi-device[0].channel)" = "36" ] || return 0
-	[ "$(uci -q get wireless.@wifi-device[0].htmode)" = "VHT20" ] || return 0
+	[ "$(uci -q get wireless.@wifi-device[0].channel)" = "6" ] || return 0
+	[ "$(uci -q get wireless.@wifi-device[0].htmode)" = "HT20" ] || return 0
 	[ "$(uci -q get wireless.$d.disassoc_low_ack)" = "0" ] || return 0
 	[ "$(uci -q get wireless.$d.ap_max_inactivity)" = "3600" ] || return 0
 	[ "$(uci -q get wireless.$d.skip_inactivity_poll)" = "1" ] || return 0
@@ -27,7 +27,7 @@ start() {
 	# 镜像已内置 /etc/config/wireless：首启时参数本来就在位，这条直接跳过，不会 reload
 	if ! drifted; then
 		[ -e /etc/a95x-wifi-applied ] || touch /etc/a95x-wifi-applied
-		logger -t a95x "出厂无线参数在位（5G/ch36/VHT20 + 防掉线 7 项），不做改动"
+		logger -t a95x "出厂无线参数在位（2.4G/ch6/HT20 + 防掉线 7 项），不做改动"
 		return 0
 	fi
 	logger -t a95x "检测到无线参数缺失/漂移，开始重写"
