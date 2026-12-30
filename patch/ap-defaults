@@ -18,11 +18,11 @@ if [ -z "$dev" ]; then
 fi
 [ -n "$dev" ] || { echo "[a95x-ap] 找不到 radio，退出（下次开机重试）"; exit 1; }
 
-# ---- 射频：2.4G / ch6 / HT20 / 18dBm（第一版基线，1x1 SDIO 最稳组合）----
+# ---- 射频：5G / ch36 / VHT20 / 18dBm（实测唯一稳定组合，2026-12-29 验证）----
 uci set wireless.$dev.disabled='0'
-uci set wireless.$dev.band='2g'
-uci set wireless.$dev.channel='6'
-uci set wireless.$dev.htmode='HT20'
+uci set wireless.$dev.band='5g'
+uci set wireless.$dev.channel='36'
+uci set wireless.$dev.htmode='VHT20'
 uci set wireless.$dev.txpower='18'
 uci set wireless.$dev.country='CN'
 uci set wireless.$dev.noscan='1'

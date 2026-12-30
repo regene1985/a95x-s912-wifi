@@ -120,8 +120,8 @@ rm -f "$ROOT/etc/rc.d/S99a95xwifi" "$ROOT/etc/rc.d/K10a95xwifi" 2>/dev/null || t
 # （历次失败根因：底包不带该文件，首启脚本跑在配置生成之前 → 静默空跑）
 if [ ! -s "$ROOT/etc/config/wireless" ]; then
 	put "$P/wireless-default" /etc/config/wireless 644
-	log "已内置 /etc/config/wireless（2.4G/ch6/HT20/18dBm + 防掉线 7 项）"
-	rep "出厂   已内置 /etc/config/wireless 全文（SSID A95X-WiFi / 2.4G / ch6 / HT20 / 18dBm）"
+	log "已内置 /etc/config/wireless（5G/ch36/VHT20/18dBm + 防掉线 7 项）"
+	rep "出厂   已内置 /etc/config/wireless 全文（SSID A95X-WiFi / 5G / ch36 / VHT20 / 18dBm）"
 else
 	log "镜像自带 wireless，交由 fix-wireless.py 块级改写"
 	rep "出厂   镜像自带 /etc/config/wireless，已块级改写"
